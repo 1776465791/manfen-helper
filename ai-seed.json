@@ -1,0 +1,8 @@
+﻿{
+    "aiEnable":  true,
+    "aiFirst":  true,
+    "aiKey":  "",
+    "aiModel":  "deepseek-v4.1-flash",
+    "aiBaseUrl":  "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "aiTimeout":  90
+}

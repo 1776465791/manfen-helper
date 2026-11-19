@@ -1,0 +1,21 @@
+﻿# 运行期产物
+browser-profile/
+browser-profile-*/
+.launcher.pid
+*.log
+*.zip
+*.part
+
+# 调试/截图
+debug*.png
+fill-*.png
+adapter-*.png
+*.txt.tmp
+
+# Python
+__pycache__/
+*.pyc
+
+# 系统
+Thumbs.db
+Desktop.ini

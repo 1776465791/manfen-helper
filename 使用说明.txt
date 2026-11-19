@@ -1,0 +1,90 @@
+========================================================
+ 满分助手 2.2.4  |  超星学习通 刷课 + AI 自动答题
+========================================================
+
+【怎么用】
+
+1. 把整个文件夹解压出来（不要只解压里面的文件，路径别带乱码）。
+2. 双击「一键启动.bat」。
+   - 第一次运行会自动在桌面建一个「满分助手刷课」快捷方式（需要 Node.js）。
+   - 之后直接双击桌面那个快捷方式就行。
+3. 弹出的 Chrome 里登录学习通（扫码或账号密码），登录一次会记住。
+4. 进「课程 → 章节」点右下角悬浮按钮开始刷课；
+   进「作业/测验」会自动逐题作答，右下角绿色浮层显示进度。
+
+【要做的事只有一件：装 Node.js】
+
+如果双击提示「没找到 Node.js」，去 https://nodejs.org/zh-cn
+下载 LTS 版本装上，然后重新双击「一键启动.bat」。
+
+其余依赖（playwright-core）已经打包在 node_modules 里，不用联网安装。
+脚本注入包 vendor\bootstrap.js 已构建好，开箱即用。
+
+【AI 配置（本包已清空 Key，需要自己填一次）】
+
+第一次使用要填 Key：
+  打开课程/作业页 → 右下角悬浮按钮 → 「AI 答题」页
+  → 把你在阿里云百炼（bailian.console.aliyun.com）创建的 API Key 粘进去
+  → 打开「启用 AI 答题」→ 点「测试连接」看到回复就成功
+  地址和模型已经预填好，不用动。Key 只存在本机 browser-profile 里。
+
+接口：阿里云百炼（DashScope）兼容模式
+地址：https://dashscope.aliyuncs.com/compatible-mode/v1
+模型：deepseek-v4.1-flash
+Key ：本包未内置，需要你自己填（见下方「第一次使用要填 Key」）
+
+想换模型：面板里把 deepseek-v4.1-flash 改成 deepseek-v4-pro（更强）
+或 qwen3.8-max-0902、qwen-plus。别填 deepseek-v3，百炼上没有这个名字。
+
+换 Key 两种方式：
+  a) 打开面板「AI 答题」页直接填，自动保存，刷新生效；
+  b) 改 ai-seed.json 里的 aiKey，然后删掉 browser-profile 文件夹
+     并重新双击「一键启动.bat」让它重新预置。
+
+【重要：作业/考试不会自动提交】
+
+程序只负责把答案填进去，提交按钮要你自己点。
+因为提交不可撤销，AI 答案也可能有偏差，请核对后再交。
+
+想手动重跑：在作业页按 F12，控制台输入
+    __mfAnswerNow()      // 重新作答
+    __mfSubmitWork()     // 提交（确认答案后）
+
+【常见问题】
+
+Q: 双击后窗口一闪就没了？
+A: 说明出错退出了。用地址栏打开 cmd，cd 到这个文件夹，
+   运行 一键启动.bat，能看到具体报错。
+
+Q: 浏览器打开了但右下角没有悬浮按钮？
+A: 进「课程 → 章节」页才有；并且按 F12 看控制台有没有
+   [满分助手] 已注入 的日志。
+
+Q: 填空题没填上？
+A: 本包已适配 2026 新版作业页（UEditor），填空题会写进编辑框。
+   如果某个空没填，看绿色浮层的错误提示。
+
+Q: 作业页答题报「字母/文本都没匹配上」？
+A: 说明那道题的选项结构特殊，把那题的页面留着，截图发我。
+
+Q: 登录态多久失效？
+A: 保存在 browser-profile 文件夹里，一般能撑几天到几周。
+   失效了就重新扫码登录，其它配置不受影响。
+
+Q: 能删哪些文件？
+A: browser-profile（登录态+设置）、XueXi-Tong-helper-manfenzhushou-main
+   （源码，只在重建注入包时需要）。其余别删。
+
+【文件说明】
+
+一键启动.bat            ← 双击这个
+创建桌面快捷方式.vbs    ← 一键启动会自动调用它
+start.bat               ← 老入口（等价，可忽略）
+launcher.mjs            ← 启动器：Chrome + profile + 注入脚本
+launcher.py             ← Python 版启动器（备用）
+vendor\bootstrap.js     ← 注入包（脚本 + 依赖 + 新版作业页适配器）
+vendor\adapter-newdom.js← 2026 新版作业页答题适配器源码
+ai-seed.json            ← AI 配置（接口地址 + 模型，Key 需自己填）
+node_modules\           ← playwright-core，已打包
+XueXi-Tong-helper-manfenzhushou-main\ ← 满分助手源码（重建用）
+README.md               ← 详细技术说明
