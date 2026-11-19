@@ -78,7 +78,7 @@ A: browser-profile（登录态+设置）、XueXi-Tong-helper-manfenzhushou-main
 【文件说明】
 
 一键启动.bat            ← 双击这个
-创建桌面快捷方式.vbs    ← 一键启动会自动调用它
+create-shortcut.vbs     ← 一键启动会自动调用它（建桌面快捷方式）
 start.bat               ← 老入口（等价，可忽略）
 launcher.mjs            ← 启动器：Chrome + profile + 注入脚本
 launcher.py             ← Python 版启动器（备用）

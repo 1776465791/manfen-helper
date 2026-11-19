@@ -190,7 +190,7 @@ node smoke.mjs
 ```
 manfen-helper/
 ├─ 一键启动.bat              # 双击这个（首次运行自动建桌面快捷方式）
-├─ 创建桌面快捷方式.vbs
+├─ create-shortcut.vbs       # 建桌面快捷方式（中文名，纯 ASCII 脚本）
 ├─ 使用说明.txt              # 纯文本版手册
 ├─ start.bat                 # 老入口（等价）
 ├─ launcher.mjs              # 启动器：Chrome + 持久化 profile + 注入
