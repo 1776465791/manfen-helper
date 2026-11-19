@@ -46,6 +46,15 @@
 
 ---
 
+## 下载
+
+| 方式 | 说明 |
+| --- | --- |
+| **[开箱即用包 v2.2.4](https://github.com/1776465791/manfen-helper/releases/download/v2.2.4/manfen-helper-v2.2.4.zip)** | 4.43MB，已内置 `playwright-core` 与构建好的注入包；解压后双击「一键启动.bat」即可，**不含 API Key** |
+| `git clone` + 自建 | `git clone https://github.com/1776465791/manfen-helper.git`，再 `npm i playwright-core`；若改过 `src/` 需 `python build_bootstrap.py` 重建 |
+
+> 所有 Release：<https://github.com/1776465791/manfen-helper/releases>
+
 ## 三分钟上手
 
 ```text
