@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
  * 新版学习通作业/测验页答题适配器（2026 DOM）
  * 目标：/mooc-ans/mooc2/work/dowork、/mooc2/work/dowork、/work/doHomeWorkNew
  *
@@ -51,6 +51,69 @@
     return /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
   }
 
+  /* ===== 本地题库（自建，免费，不依赖任何付费接口） =====
+   * 每题按「题干+选项」归一化成签名存 localStorage：命中直接复用，
+   * 未命中走 AI，答对后写回。用得越久命中率越高，等于自己攒库。
+   * 控制台入口：__mfQBankStats() / __mfQBankExport() / __mfQBankImport(json)
+   */
+  var QB_KEY = "mfsz:qbank";
+  var QB_LIMIT = 5000;
+
+  function qbLoad() {
+    try { return JSON.parse(localStorage.getItem(QB_KEY) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function qbSave(db) {
+    try { localStorage.setItem(QB_KEY, JSON.stringify(db)); } catch (e) {}
+  }
+  function normQ(q) {
+    var s = String(q.stem || "") + "||" +
+      (q.opts || []).map(function (o) { return (o.letter || "") + "." + (o.text || ""); }).join("|");
+    return s.replace(/\s+/g, "").replace(/[（）()【】\[\]　,，.。:：;；"'“”]/g, "").toLowerCase();
+  }
+  function qhash(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+  }
+  function qbGet(q) {
+    var db = qbLoad(), k = qhash(normQ(q)), e = db[k];
+    if (e && e.a) {
+      e.hit = (e.hit || 0) + 1;
+      e.t = Date.now();
+      qbSave(db);
+      return e;
+    }
+    return null;
+  }
+  function qbPut(q, ans) {
+    if (!ans) return;
+    var db = qbLoad(), k = qhash(normQ(q)), old = db[k];
+    db[k] = { a: ans, t: Date.now(), hit: old ? (old.hit || 0) : 0, q: String(q.stem || "").slice(0, 100) };
+    var keys = Object.keys(db);
+    if (keys.length > QB_LIMIT) {
+      keys.sort(function (a, b) { return (db[a].t || 0) - (db[b].t || 0); });
+      keys.slice(0, keys.length - QB_LIMIT).forEach(function (x) { delete db[x]; });
+    }
+    qbSave(db);
+  }
+
+  window.__mfQBankStats = function () {
+    var db = qbLoad(), keys = Object.keys(db);
+    var hit = keys.reduce(function (n, k) { return n + (db[k].hit || 0); }, 0);
+    return { entries: keys.length, totalHits: hit, limit: QB_LIMIT };
+  };
+  window.__mfQBankExport = function () { return JSON.stringify(qbLoad()); };
+  window.__mfQBankImport = function (json) {
+    try {
+      var incoming = typeof json === "string" ? JSON.parse(json) : json;
+      var db = qbLoad(), added = 0;
+      Object.keys(incoming || {}).forEach(function (k) {
+        if (!db[k] && incoming[k] && incoming[k].a) { db[k] = incoming[k]; added++; }
+      });
+      qbSave(db);
+      return { added: added, total: Object.keys(db).length };
+    } catch (e) { return { error: String(e.message || e) }; }
+  };
   var SYSTEM_PROMPT =
     "你是中国高校课程作业答题助手。严格按用户给的选项/题型作答，只输出最终答案本身，" +
     "不要解释、不要复述题目。选择题只输出选项字母（多选连写如 ABD）；" +
@@ -388,9 +451,15 @@
         var q = parseByQid(qids[i]) || qs[i];
         log("作答 " + (i + 1) + "/" + qids.length + "（" + (q.type || "?") + "）");
         try {
-          var r = await askAI(buildPrompt(q));
+          var cached = qbGet(q);
+          var r = cached ? { text: cached.a, ms: 0, cached: true } : await askAI(buildPrompt(q));
           var res = await applyAnswer(q, r.text);
-          if (res.ok) { ok++; log("  √ " + (i + 1) + " -> " + res.why + "（" + r.ms + "ms）"); }
+          if (res.ok) {
+            ok++;
+            if (!cached) qbPut(q, r.text);
+            log("  √ " + (i + 1) + " -> " + res.why +
+              (cached ? "（本地题库命中，0ms）" : "（" + r.ms + "ms，已入库）"));
+          }
           else { fail++; log("  × " + (i + 1) + " " + res.why, "error"); }
         } catch (e) {
           fail++;
@@ -432,4 +501,33 @@
       if (boot() || ++n > 120) clearInterval(t);
     }, 500);
   }
+})();
+
+/* ===== 考试页结构探测（只为定位 DOM，不答题） =====
+ * 在线考试在 mooc1-api.chaoxing.com/exam-ans/exam/test/reVersionTestStartNew，
+ * 结构可能和作业页不同，抓到一次结构就能补适配。
+ */
+(function () {
+  var p = String(location.pathname || "");
+  if (!/\/exam-ans\//.test(p)) return;
+  var n = 0;
+  var timer = setInterval(function () {
+    if (++n > 40) { clearInterval(timer); return; }
+    var stats = {
+      url: p.slice(0, 60),
+      questionLi: document.querySelectorAll(".questionLi").length,
+      TiMu: document.querySelectorAll(".TiMu").length,
+      mark_item: document.querySelectorAll(".mark_item").length,
+      answerBg: document.querySelectorAll(".answerBg").length,
+      textInput: document.querySelectorAll('input[type="text"], textarea').length,
+      iframes: document.querySelectorAll("iframe").length,
+      bodyCls: document.body ? String(document.body.className).slice(0, 40) : null,
+    };
+    if (stats.questionLi || stats.TiMu || stats.mark_item) {
+      console.log("[满分助手·考试探测] " + JSON.stringify(stats));
+      var first = document.querySelector(".questionLi, .TiMu, .mark_item");
+      if (first) console.log("[满分助手·考试探测·结构] " + first.outerHTML.replace(/\s+/g, " ").slice(0, 700));
+      clearInterval(timer);
+    }
+  }, 3000);
 })();
