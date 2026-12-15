@@ -132,9 +132,7 @@
   window.__unipusContentDriver = true;
 
   var TAG2 = "[U校园·内容页自驱]";
-  var lastSig = "";
   var lastRun = 0;
-  var MIN_GAP = 8000;
 
   function log2(m) { console.log(TAG2 + " " + m); }
   function shadow2() {
@@ -148,10 +146,6 @@
       return /处理当前页/.test(String((b.innerText || "").trim()));
     }) || null;
   }
-  function sig() {
-    var t = String(document.body.innerText || "").replace(/\s+/g, "");
-    return t.length + "|" + t.slice(0, 80);
-  }
   function hasEmptyInput() {
     var ins = document.querySelectorAll('.fill-blank-reply input, .question-inputbox-input, textarea');
     var empty = 0;
@@ -162,8 +156,11 @@
     return empty;
   }
 
-  // 答题小结页有 <a class="btn">继续学习</a> —— 这就是"下一题"入口
+  // 答题小结页有 <a class="btn">继续学习</a> —— 这是任务间跳转入口
   var lastNext = 0;
+  var handledTask = "";   // 已处理过的任务标识（面包屑），同一任务只处理一次
+  var MIN_GAP = 9000;
+
   function nextBtn() {
     var list = document.querySelectorAll('a.btn, a[class*="btn"], button, [role="button"]');
     for (var i = 0; i < list.length; i++) {
@@ -175,36 +172,53 @@
     return null;
   }
 
+  // 任务标识：用面包屑（新视野… > Unit > 板块），不含动态内容（评论/时间），
+  // 这样同一任务内页面变化不会被误判成新任务 —— 这是"死循环发评论"的根因
+  function taskKey() {
+    var crumb = document.querySelector('.ant-breadcrumb, [class*="breadcrumb"], [class*="Breadcrumb"]');
+    var t = crumb ? (crumb.innerText || "") : (document.title || "");
+    t = String(t).replace(/\s+/g, "");
+    if (!t) {
+      var h = document.querySelector('h1,h2,[class*="title"],[class*="Title"]');
+      t = String((h && h.innerText) || "").replace(/\s+/g, "").slice(0, 80);
+    }
+    return t;
+  }
+
+  function isFinishedPage() {
+    var txt = document.body ? String(document.body.innerText || "") : "";
+    return /答题小结|提交时间|提交平均分|答题情况/.test(txt);
+  }
+
   function tick() {
     var now = Date.now();
 
-    // A) 已完成：出现「继续学习」→ 直接进下一个任务
+    // A) 小结页 / 已有「继续学习」→ 已完成，交给跳转，不去重做
     var nb = nextBtn();
-    if (nb && now - lastNext > 12000) {
+    if (nb && now - lastNext > 15000) {
       lastNext = now;
       nb.click();
-      log2("任务已完成 -> 点击「" + (nb.innerText || "").trim() + "」进入下一个");
-      lastSig = "";
+      log2("任务已完成 -> 点「" + (nb.innerText || "").trim() + "」进入下一个");
+      handledTask = "";
       return;
     }
+    if (isFinishedPage()) return;
 
-    // B) 未完成：题目变化才处理
-    var s = sig();
-    if (s === lastSig) return;
+    // B) 同一任务只处理一次（不按页面内容签名判断，避免评论刷新触发死循环）
+    var key = taskKey();
+    if (!key) return;
+    if (key === handledTask) return;
     if (now - lastRun < MIN_GAP) return;
-    lastSig = s;
 
-    // 等一小会儿让题目渲染完
+    lastRun = now;
+    handledTask = key;
     setTimeout(function () {
       var btn = processBtn();
-      if (!btn) { log2("面板未就绪，跳过本次（题目已变化，等下一轮）"); lastSig = ""; return; }
-      var empty = hasEmptyInput();
-      lastRun = Date.now();
+      if (!btn) { handledTask = ""; log2("面板未就绪，等下一轮"); return; }
       btn.click();
-      log2("题目变化 -> 已点击「处理当前页」（未填输入框 " + empty + " 个）");
+      log2("新任务 -> 处理当前页（本任务只处理一次）");
     }, 2500);
   }
-
   setInterval(tick, 5000);
   log2("已启动：内容页题目变化后会自动点「处理当前页」");
 })();
