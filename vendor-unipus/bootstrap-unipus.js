@@ -3130,14 +3130,14 @@ ${m.text}`}}}async _askV2Questions(e,t,n,r){if(!this._aiEnabled())return null;le
   function tick() {
     var now = Date.now();
 
-    // 0) 评测中：只等，超过 90 秒补点一次「提交」（首次点击可能被弹窗吞掉）
+    // 0) 评测中：只等，超过 15 秒补点一次「提交」（首次点击可能被弹窗吞掉）
     if (isEvaluating()) {
       if (!evalStart) evalStart = now;
-      if (now - evalStart > 90000 && submitRetried < 1) {
+      if (now - evalStart > 15000 && submitRetried < 1) {
         submitRetried++;
         var sb = pageSubmitBtn();
-        if (sb) { sb.click(); log2("评测超过 90s，重新点「提交」一次"); }
-        else { log2("评测超过 90s，但页面上没有提交按钮，继续等"); }
+        if (sb) { sb.click(); log2("评测超过 15s，重新点「提交」一次"); }
+        else { log2("评测超过 15s，但页面上没有提交按钮，继续等"); }
       }
       return;
     }
