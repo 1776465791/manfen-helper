@@ -128,10 +128,35 @@
     return empty;
   }
 
+  // 答题小结页有 <a class="btn">继续学习</a> —— 这就是"下一题"入口
+  var lastNext = 0;
+  function nextBtn() {
+    var list = document.querySelectorAll('a.btn, a[class*="btn"], button, [role="button"]');
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!(e.offsetWidth || e.offsetHeight)) continue;
+      var txt = String((e.innerText || "").trim());
+      if (/^(继续学习|下一题|下一个|下一节)$/.test(txt)) return e;
+    }
+    return null;
+  }
+
   function tick() {
+    var now = Date.now();
+
+    // A) 已完成：出现「继续学习」→ 直接进下一个任务
+    var nb = nextBtn();
+    if (nb && now - lastNext > 12000) {
+      lastNext = now;
+      nb.click();
+      log2("任务已完成 -> 点击「" + (nb.innerText || "").trim() + "」进入下一个");
+      lastSig = "";
+      return;
+    }
+
+    // B) 未完成：题目变化才处理
     var s = sig();
     if (s === lastSig) return;
-    var now = Date.now();
     if (now - lastRun < MIN_GAP) return;
     lastSig = s;
 
