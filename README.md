@@ -182,6 +182,26 @@ window 上出现 __unipusBootstrapped / __unipusHelperInitialized
 无 pageerror
 ```
 
+### 已知问题与补丁：答案带 HTML 标签
+
+上游把富文本答案（`<p>…</p>`）直接写进 U校园 5.0 的作答框，而那个框（`textarea.question-inputbox-input`）是**纯文本**：
+
+```
+修复前（页面上真的显示成这样）：
+<p>In recent years, with the rapid development … economy.</p>
+                                                       ↑ 标签残留，字数校验 85/1000，评测拿不到分
+```
+
+`build_unipus.py` 里追加了一个纯文本修正器（`__unipusPlainTextFixer`）：
+
+- 每 800ms 扫一遍可见的 `textarea` / `input[type=text]`；
+- **只在检测到 HTML 标签时**才动手，正常输入不受影响；
+- 剥离 `<p> <br> <div> <span> <strong> <ul> <li>` 等标签 + 解 `&nbsp; &amp;` 实体；
+- 用原型链上的原生 setter 写回，并触发 `input` / `change`，React 受控组件能感知；
+- 日志：`[U校园·补丁] 已剥离答案中的 HTML 标签（560 -> 553 字符）`。
+
+实测同一道翻译题：修复前 `560` 字符且 `hasTag: true`，修复后 `553` 字符、`hasTag: false`，首尾都是干净英文。
+
 ### 上游与许可
 
 U校园 脚本来自 [YSJohnson/UnipusAI-Helper](https://github.com/YSJohnson/UnipusAI-Helper)（★777，AGPL-3.0），本项目只做本机注入封装（`build_unipus.py` + GM shim），未修改其业务逻辑。

@@ -183,7 +183,71 @@ def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     us = USERSCRIPT.read_text(encoding="utf-8")
     # 去掉 ==UserScript== 元数据块（浏览器里当注释无害，但省 2KB 且避免误解）
-    parts = [GM_SHIM, "\n/* ===== UnipusAI-Helper userscript ===== */\n", us]
+    # 上游把富文本答案（<p>…</p>）直接写进 textarea/input，U校园 5.0 的作答框是纯文本，
+    # 结果页面上出现 "</p>" 残留、字数校验错乱、评测拿不到分。
+    # 这里追加一个修正器：只在这类控件里检测到 HTML 标签时才剥离，不动正常输入。
+    FIXER = r"""
+/* ===== 补丁：剥离写进 textarea/input 的 HTML 标签 ===== */
+(function () {
+  if (window.__unipusPlainTextFixer) return;
+  window.__unipusPlainTextFixer = true;
+
+  var TAG_RE = /<\/?(?:p|br|div|span|strong|em|b|i|u|ul|ol|li|h[1-6])\b[^>]*>/i;
+
+  function stripTags(s) {
+    return String(s)
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  function fixOne(el) {
+    var v = el.value;
+    if (!v || !TAG_RE.test(v)) return;
+    var clean = stripTags(v);
+    if (!clean) return;
+    var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    try {
+      var desc = Object.getOwnPropertyDescriptor(proto, "value");
+      if (desc && desc.set) desc.set.call(el, clean);
+      else el.value = clean;
+    } catch (e) {
+      try { el.value = clean; } catch (e2) { return; }
+    }
+    // React 受控组件：把旧值塞进 tracker，让框架认为值变了
+    if (el._valueTracker && typeof el._valueTracker.setValue === "function") {
+      try { el._valueTracker.setValue(v); } catch (e) {}
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    console.log("[U校园·补丁] 已剥离答案中的 HTML 标签（" + v.length + " -> " + clean.length + " 字符）");
+  }
+
+  function sweep() {
+    var list = document.querySelectorAll('textarea, input[type="text"]');
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (el.readOnly || el.disabled) continue;
+      if (!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)) continue;
+      fixOne(el);
+    }
+  }
+
+  setInterval(sweep, 800);
+  document.addEventListener("DOMContentLoaded", sweep, { once: true });
+  console.log("[U校园·补丁] 纯文本修正器已装载");
+})();
+"""
+
+    parts = [GM_SHIM, "\n/* ===== UnipusAI-Helper userscript ===== */\n", us, FIXER]
     out = "".join(parts)
     OUT.write_text(out, encoding="utf-8")
     print("wrote %s (%.2f MB, %d lines)" % (OUT, len(out.encode("utf-8")) / 1048576, out.count("\n") + 1))

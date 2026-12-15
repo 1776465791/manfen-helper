@@ -2619,3 +2619,62 @@ ${m.text}`}}}async _askV2Questions(e,t,n,r){if(!this._aiEnabled())return null;le
 `);try{let n=this._win?.navigator?.clipboard;if(!n||typeof n.writeText!="function")throw new Error("当前环境不支持剪贴板");await n.writeText(t),this._toastMessage(`已复制 ${e.length} 条日志`,"success")}catch{this._toastMessage("复制失败，请手动选择日志文本","error")}}_exportLogs(){if(!this._snapshot)return;let e=this._snapshot.logs;if(!e.length){this._toastMessage("暂无可导出的日志","error");return}let t=this._stampDate(),n=e.map(i=>`[${i.date||t} ${i.time}] [${String(i.level).toUpperCase()}] ${i.message}`).join(`
 `);if(!this._downloadFile(`${n}
 `,`unipus-logs-${this._stampCompact()}.txt`,"text/plain;charset=utf-8")){this._toastMessage("导出失败，请手动选择日志文本","error");return}this._toastMessage(`已导出 ${e.length} 条日志`,"success")}async _exportStructure(){let e=this._runner.exportPageStructure;if(typeof e!="function"){this._toastMessage("当前运行器不支持导出页面结构","error");return}try{let t=await e.call(this._runner);if(!t){this._toastMessage("页面结构快照为空","error");return}let n=JSON.stringify(t,null,2);if(!this._downloadFile(n,`unipus-page-structure-${this._stampCompact()}.json`,"application/json;charset=utf-8")){this._toastMessage("导出失败：当前环境不支持文件下载","error");return}this._toastMessage("已导出页面结构快照","success")}catch(t){this._toastMessage(`导出页面结构失败：${Lt(t)}`,"error")}}_stampDate(e=new Date){let t=n=>String(n).padStart(2,"0");return`${e.getFullYear()}-${t(e.getMonth()+1)}-${t(e.getDate())}`}_stampCompact(e=new Date){let t=i=>String(i).padStart(2,"0"),n=`${e.getFullYear()}${t(e.getMonth()+1)}${t(e.getDate())}`,r=`${t(e.getHours())}${t(e.getMinutes())}${t(e.getSeconds())}`;return`${n}-${r}`}_downloadFile(e,t,n){try{let r=this._win?.URL??(typeof URL<"u"?URL:null),i=this._win?.Blob??(typeof Blob<"u"?Blob:null);if(!r||typeof r.createObjectURL!="function"||!i)return!1;let o=this._doc;if(!o)return!1;let a=new i([e],{type:n}),l=r.createObjectURL(a),u=o.createElement("a");return u.href=l,u.download=t,o.body?.appendChild(u),u.click(),u.remove(),r.revokeObjectURL(l),!0}catch{return!1}}_loadLayout(){let e=this._defaultPosition(),t=Ze(this._storageKey,null),n=null;if(Xc(t))n=t;else if(typeof t=="string")try{let c=JSON.parse(t);n=Xc(c)?c:null}catch{n=null}let r=(c,d)=>typeof c=="number"&&Number.isFinite(c)?c:d,i=n?.activeTab,o=i==="logs"||i==="settings"||i==="tasks"?i:"tasks",a=n?.workMode==="study"?"study":"solve",l=r(n?.studyMinutes,nb),u=Math.min(rs,Math.max(ns,Math.round(l)));return{x:r(n?.x,e.x),y:r(n?.y,e.y),collapsed:n?.collapsed===!0,hidden:n?.hidden===!0,darkMode:n?.darkMode===!0,activeTab:o,workMode:a,studyMinutes:u,studyMuteMedia:n?.studyMuteMedia!==!1}}_saveLayout(){Xe(this._storageKey,{x:Math.round(this._layout.x),y:Math.round(this._layout.y),collapsed:this._layout.collapsed,hidden:this._layout.hidden,darkMode:this._layout.darkMode,activeTab:this._layout.activeTab,workMode:this._layout.workMode,studyMinutes:this._layout.studyMinutes,studyMuteMedia:this._layout.studyMuteMedia})}_defaultPosition(){let e=this._win?.innerWidth||1024,t=this._win?.innerHeight||768,n=Math.max(Kc,Zc),r=Yc;return{x:Math.max(8,e-n-12),y:Math.max(8,Math.min(72,t-r-12))}}_applyVisibility(){this._host&&(this._host.style.display=this._layout.hidden?"none":"")}_applyPosition(){this._host&&(this._host.style.left=`${Math.round(this._layout.x)}px`,this._host.style.top=`${Math.round(this._layout.y)}px`)}_collapseVisual(){this._panel&&(this._panel.classList.toggle("is-collapsed",this._layout.collapsed),this._collapseBtn&&(this._collapseBtn.textContent=this._layout.collapsed?"+":"−",this._collapseBtn.title=this._layout.collapsed?"展开":"折叠",this._collapseBtn.setAttribute("aria-label",this._layout.collapsed?"展开工作台":"折叠工作台")),this._hideBtn&&(this._hideBtn.hidden=this._layout.collapsed),this._clampPosition())}_measure(){let e=!!this._layout?.collapsed,t=this._host?.getBoundingClientRect(),n=Math.max(Number(t?.width)||0,e?Zc:Kc),r=Math.max(Number(t?.height)||0,e?ab:Yc);return{width:Math.max(1,Math.round(n)),height:Math.max(1,Math.round(r))}}_clampPosition(e=this._measure()){let{width:t,height:n}=e,r=this._win?.innerWidth||this._doc?.documentElement?.clientWidth||1024,i=this._win?.innerHeight||this._doc?.documentElement?.clientHeight||768,o=Math.max(8,r-t-12),a=Math.max(8,i-n-12);this._layout.x=Math.min(Math.max(8,this._layout.x),o),this._layout.y=Math.min(Math.max(8,this._layout.y),a),this._dragCleanup||this._applyPosition()}_onResize=()=>{this._clampPosition(),this._saveLayout()};_attachDrag(){let e=this._panel,t=e?.querySelector('[data-role="drag-handle"]'),n=this._win;if(!e||!t||!n)return;let r=i=>{if(i.target?.closest("button, input, select, textarea, a")||this._dragCleanup)return;let a=this._measure(),l=i,u=Number(l.clientX)||0,c=Number(l.clientY)||0,d=this._layout.x,p=this._layout.y,h=!1,f=0,g=()=>{f=0,this._host&&(this._host.style.transform=`translate3d(${this._layout.x-d}px, ${this._layout.y-p}px, 0)`)},m=x=>{let y=x,w=(Number(y.clientX)||0)-u,v=(Number(y.clientY)||0)-c;!h&&Math.abs(w)+Math.abs(v)<3||(h=!0,this._layout.x=d+w,this._layout.y=p+v,this._clampPosition(a),f||(f=n.requestAnimationFrame(g)),y.preventDefault?.())},_=()=>{n.removeEventListener("pointermove",m),n.removeEventListener("pointerup",b),n.removeEventListener("pointercancel",b),f&&n.cancelAnimationFrame(f),this._dragCleanup=null,h&&(this._host?.style.removeProperty("transform"),this._applyPosition(),this._saveLayout())},b=()=>{_()};n.addEventListener("pointermove",m),n.addEventListener("pointerup",b),n.addEventListener("pointercancel",b),this._dragCleanup=_,l.preventDefault?.()};t.addEventListener("pointerdown",r)}_toastMessage(e,t="success"){this._toast&&(this._toast.textContent=String(e??""),this._toast.className=`uph-toast is-visible${t==="error"?" is-error":" is-success"}`,this._toastTimer!==null&&clearTimeout(this._toastTimer),this._toastTimer=setTimeout(()=>{this._toast&&(this._toast.className="uph-toast"),this._toastTimer=null},2400))}_downloadJson(e){this._downloadFile(e,"unipus-ai-helper-config.json","application/json;charset=utf-8")}refresh(){this._mounted&&this._render(this._runner.snapshot())}};var ss=(()=>{try{return"0.2.0"}catch{return"0.2.0"}})();Za(Pe());function rd(s){try{return s?.document??(typeof document<"u"?document:null)}catch{return null}}function td(s,e){let t=Object.freeze(e);try{Object.defineProperty(s,"__unipusHelper",{configurable:!0,enumerable:!1,get:()=>t})}catch{s.__unipusHelper=t}}function nd(){let s=Pe(),e=rd(s);if(!s||!e||s.__unipusHelperInitialized)return;s.__unipusHelperInitialized=!0;let t=fr(),n=null;try{n=Ca(s,t.token_full)}catch{n=null}let r=!0;try{r=s.self===s.top}catch{r=!1}if(!r){let u=Wc(s,e,{config:t});u.logger.info(`UnipusAI-Helper v${ss} 子页面执行器已就绪（${u.pageKind}）`),td(s,{version:ss,mode:"iframe",worker:u,logs:()=>u.logger.entries}),s.addEventListener("pagehide",()=>{u.dispose()},{once:!0});return}let i=new mi({win:s,doc:e,config:t,version:ss}),o=new bi({runner:i,win:s,doc:e});o.registerMenuCommands();let a=zc(s,i);n?.jwt||i.setStatus("等待登录");let l=`UnipusAI-Helper v${ss} 工作台已就绪`;i.logger.entries.some(u=>u.message===l)||i.logger.info(l),i.onPageReady(),td(s,{version:ss,mode:"top",runner:i,ui:o,snapshot:()=>i.snapshot(),logs:()=>i.logger.entries}),s.addEventListener("pagehide",()=>{a.dispose(),o.destroy(),i.dispose()},{once:!0})}function bb(){let s=Pe(),e=rd(s);e&&(e.readyState==="loading"?e.addEventListener("DOMContentLoaded",()=>nd(),{once:!0}):nd())}bb();})();
+
+/* ===== 补丁：剥离写进 textarea/input 的 HTML 标签 ===== */
+(function () {
+  if (window.__unipusPlainTextFixer) return;
+  window.__unipusPlainTextFixer = true;
+
+  var TAG_RE = /<\/?(?:p|br|div|span|strong|em|b|i|u|ul|ol|li|h[1-6])\b[^>]*>/i;
+
+  function stripTags(s) {
+    return String(s)
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  function fixOne(el) {
+    var v = el.value;
+    if (!v || !TAG_RE.test(v)) return;
+    var clean = stripTags(v);
+    if (!clean) return;
+    var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    try {
+      var desc = Object.getOwnPropertyDescriptor(proto, "value");
+      if (desc && desc.set) desc.set.call(el, clean);
+      else el.value = clean;
+    } catch (e) {
+      try { el.value = clean; } catch (e2) { return; }
+    }
+    // React 受控组件：把旧值塞进 tracker，让框架认为值变了
+    if (el._valueTracker && typeof el._valueTracker.setValue === "function") {
+      try { el._valueTracker.setValue(v); } catch (e) {}
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    console.log("[U校园·补丁] 已剥离答案中的 HTML 标签（" + v.length + " -> " + clean.length + " 字符）");
+  }
+
+  function sweep() {
+    var list = document.querySelectorAll('textarea, input[type="text"]');
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (el.readOnly || el.disabled) continue;
+      if (!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)) continue;
+      fixOne(el);
+    }
+  }
+
+  setInterval(sweep, 800);
+  document.addEventListener("DOMContentLoaded", sweep, { once: true });
+  console.log("[U校园·补丁] 纯文本修正器已装载");
+})();
