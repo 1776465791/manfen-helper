@@ -86,3 +86,66 @@
 
   console.log(TAG + " 已就绪：__unipusAutoFlow() 或面板菜单「连做：扫描全部并批量处理」");
 })();
+/* ------------------------------------------------------------
+ * 内容页自驱：ucontent 是新标签页，和 uai 没有父子关系，
+ * 上游的 postMessage(parent) 批量通道在这里断掉 —— 表现就是
+ * "批量勾选后跳到题目页就不管用了"。
+ * 这里让内容页自己检测题目变化并主动点「处理当前页」，不依赖父窗口。
+ * ------------------------------------------------------------ */
+(function () {
+  if (!/ucontent\.unipus\.cn$/i.test(location.hostname)) return;
+  if (window.__unipusContentDriver) return;
+  window.__unipusContentDriver = true;
+
+  var TAG2 = "[U校园·内容页自驱]";
+  var lastSig = "";
+  var lastRun = 0;
+  var MIN_GAP = 8000;
+
+  function log2(m) { console.log(TAG2 + " " + m); }
+  function shadow2() {
+    var h = document.getElementById("unipus-ai-helper-host");
+    return h && h.shadowRoot ? h.shadowRoot : null;
+  }
+  function processBtn() {
+    var s = shadow2();
+    if (!s) return null;
+    return Array.prototype.find.call(s.querySelectorAll("button"), function (b) {
+      return /处理当前页/.test(String((b.innerText || "").trim()));
+    }) || null;
+  }
+  function sig() {
+    var t = String(document.body.innerText || "").replace(/\s+/g, "");
+    return t.length + "|" + t.slice(0, 80);
+  }
+  function hasEmptyInput() {
+    var ins = document.querySelectorAll('.fill-blank-reply input, .question-inputbox-input, textarea');
+    var empty = 0;
+    for (var i = 0; i < ins.length; i++) {
+      if (!(ins[i].offsetWidth || ins[i].offsetHeight)) continue;
+      if (!String(ins[i].value || "").trim()) empty++;
+    }
+    return empty;
+  }
+
+  function tick() {
+    var s = sig();
+    if (s === lastSig) return;
+    var now = Date.now();
+    if (now - lastRun < MIN_GAP) return;
+    lastSig = s;
+
+    // 等一小会儿让题目渲染完
+    setTimeout(function () {
+      var btn = processBtn();
+      if (!btn) { log2("面板未就绪，跳过本次（题目已变化，等下一轮）"); lastSig = ""; return; }
+      var empty = hasEmptyInput();
+      lastRun = Date.now();
+      btn.click();
+      log2("题目变化 -> 已点击「处理当前页」（未填输入框 " + empty + " 个）");
+    }, 2500);
+  }
+
+  setInterval(tick, 5000);
+  log2("已启动：内容页题目变化后会自动点「处理当前页」");
+})();

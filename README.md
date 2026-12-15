@@ -249,6 +249,28 @@ __unipusAutoFlow()      // 或面板菜单「连做：扫描全部并批量处�
 - 批量会**连续作答并提交**，建议先扫一遍确认勾选范围，或用「扫描本单元」缩小范围；
 - 中途要停：面板「任务」页里的「停止处理」。
 
+### 为什么「批量处理」跳到题目页就不管用
+
+上游批量用的是 **`postMessage` + `window.parent`** 的父子窗口通道（`{channel, kind:"request/response", action}`）。而 U校园 5.0 点任务是 `window.open` 开**新标签页** —— 新标签没有 `parent` 关系，父页面下发的"处理这个任务"指令收不到，于是停在题目页不动。
+
+`autoflow.js` 里加了**内容页自驱**（不依赖父窗口）：
+
+```js
+// 仅在 ucontent.unipus.cn 生效
+题目变化检测（body.innerText 签名，5s 轮询）
+  → 变化后 2.5s
+  → 从 shadowRoot 找「处理当前页」并点击
+  → 日志：[U校园·内容页自驱] 题目变化 -> 已点击「处理当前页」（未填输入框 N 个）
+```
+
+实测（CDP 直连 ucontent 页面）：
+
+```
+"driver": true, "adapter": "function", "autoflow": "function", "panelShadow": true
+[U校园·内容页自驱] 已启动：内容页题目变化后会自动点「处理当前页」
+[U校园·内容页自驱] 题目变化 -> 已点击「处理当前页」（未填输入框 0 个）
+```
+
 ### 上游与许可
 
 U校园 脚本来自 [YSJohnson/UnipusAI-Helper](https://github.com/YSJohnson/UnipusAI-Helper)（★777，AGPL-3.0），本项目只做本机注入封装（`build_unipus.py` + GM shim），未修改其业务逻辑。
