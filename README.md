@@ -289,6 +289,29 @@ U校园 的题目页没有字面上的「下一题」按钮。做完一题、提
 
 日志：`[U校园·内容页自驱] 任务已完成 -> 点击「继续学习」进入下一个`
 
+### 勾选策略：不再无脑"一键全选"
+
+第一版 `__unipusAutoFlow()` 直接调「一键全选」，导致**已完成的任务被重做一遍**。现在改成：
+
+| 情况 | 行为 |
+| --- | --- |
+| 面板里已有勾选（`0 < checked < total`） | **尊重你的选择**，一个复选框都不动，直接批量处理 |
+| 没有任何勾选 | 只勾「未完成」，顺手取消已完成的勾选 |
+
+判定依据（面板任务行的真实结构）：
+
+```html
+<label class="uph-task is-todo">           ← 未开始 / 未完成
+  <input type="checkbox">
+  必修 Quiz ● 计分 Section A / Reading the text / Vocabulary learning ○ 未开始
+</label>
+```
+
+- `class` 含 `is-done / is-finished / is-complete / is-passed` **或** 行文本含「已完成」→ 跳过，已勾选的还会取消；
+- 其余（`is-todo` / `is-doing`）→ 勾上。
+
+日志：`已勾选未完成 7 个，取消勾选已完成 3 个`
+
 ### 上游与许可
 
 U校园 脚本来自 [YSJohnson/UnipusAI-Helper](https://github.com/YSJohnson/UnipusAI-Helper)（★777，AGPL-3.0），本项目只做本机注入封装（`build_unipus.py` + GM shim），未修改其业务逻辑。

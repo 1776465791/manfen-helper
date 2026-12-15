@@ -2953,6 +2953,30 @@ ${m.text}`}}}async _askV2Questions(e,t,n,r){if(!this._aiEnabled())return null;le
     return true;
   }
 
+  // 只勾未完成任务：label.uph-task 里 class 带 is-todo/is-doing 的是未完成，
+  // is-done/is-finish/is-complete 或文本含「已完成」的是已完成
+  function checkUndone() {
+    var s = shadow();
+    if (!s) return { checked: 0, skippedDone: 0 };
+    var rows = s.querySelectorAll("label.uph-task, [class*='uph-task']");
+    var checked = 0, skippedDone = 0;
+    Array.prototype.forEach.call(rows, function (row) {
+      var cb = row.querySelector('input[type="checkbox"]');
+      if (!cb) return;
+      var cls = String(row.className || "");
+      var txt = String(row.innerText || "");
+      var done = /is-done|is-finished|is-complete|is-passed/i.test(cls) || /已完成/.test(txt);
+      if (done) {
+        if (cb.checked) { cb.click(); }
+        skippedDone++;
+        return;
+      }
+      if (!cb.checked) { cb.click(); }
+      checked++;
+    });
+    return { checked: checked, skippedDone: skippedDone };
+  }
+
   function stats() {
     var s = shadow();
     if (!s) return null;
@@ -2975,11 +2999,21 @@ ${m.text}`}}}async _askV2Questions(e,t,n,r){if(!this._aiEnabled())return null;le
         if (st && st.total > 0) { log("扫描到 " + st.total + " 个任务"); break; }
       }
 
-      log("第 2 步：一键全选");
-      click("一键全选", "一键全选");
-      await sleep(800);
+      // 第 2 步：勾选策略
+      //  a) 用户已经手动勾过 → 尊重他的选择，不再动复选框
+      //  b) 没勾过 → 只勾「未完成」的任务，已完成的绝对不碰（避免重做）
       var st2 = stats();
-      log("已勾选 " + (st2 ? st2.checked : "?") + "/" + (st2 ? st2.total : "?") + " 个");
+      var preChecked = st2 ? st2.checked : 0;
+      var preTotal = st2 ? st2.total : 0;
+
+      if (preChecked > 0 && preChecked < preTotal) {
+        log("第 2 步：检测到你已手动勾选 " + preChecked + "/" + preTotal + " 个，按你的选择批量处理");
+      } else {
+        log("第 2 步：按状态勾选未完成任务（跳过已完成）");
+        var marked = checkUndone();
+        log("已勾选未完成 " + marked.checked + " 个，取消勾选已完成 " + marked.skippedDone + " 个");
+        st2 = stats();
+      }
 
       log("第 3 步：批量处理勾选（之后由工作台自动切下一题）");
       if (!click("批量处理勾选", "批量处理勾选")) return { err: "no-batch" };
