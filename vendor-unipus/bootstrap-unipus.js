@@ -14,8 +14,11 @@
     return "; domain=." + parts.slice(-2).join(".");
   }
 
-  /* 存储：localStorage 为主；cfg / settings 这类跨子域要用的键额外同步 cookie */
-  var SYNC_KEYS = { "unipus-ai-helper:settings": 1, "settings": 1, "config": 1 };
+  /* 存储：localStorage 为主。
+   * 但 uai.unipus.cn / ucloud.unipus.cn / ucontent.unipus.cn 是不同 origin，
+   * localStorage 各存一份 —— 用户在 uai 填的 API 配置，进 ucloud 课程页就"未配置"。
+   * 所以把上游真实配置键 unipus.config.v1 额外同步到 .unipus.cn 的 cookie。 */
+  var SYNC_KEYS = { "unipus.config.v1": 1 };
   function readCookie(key) {
     try {
       var m = document.cookie.match(new RegExp("(?:^|; )" + CFG_COOKIE + "_" + encodeURIComponent(key) + "=([^;]*)"));
@@ -71,6 +74,20 @@
     script: { name: "UnipusAI-Helper", version: "0.2.0", namespace: "https://github.com/YSJohnson/UnipusAI-Helper" },
     scriptHandler: "GM-shim", version: "0.2.0"
   };
+  /* 预置：只补 base_url / model，api_key 留给用户自己填。
+   * 上游判断"已配置"的条件是 base_url + api_key + model 三者都非空。 */
+  try {
+    var CFG = store.get("unipus.config.v1", null);
+    if (!CFG || typeof CFG !== "object") CFG = {};
+    var changed = false;
+    if (!String(CFG.base_url || "").trim()) { CFG.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"; changed = true; }
+    if (!String(CFG.model || "").trim()) { CFG.model = "deepseek-v4.1-flash"; changed = true; }
+    if (changed) {
+      store.set("unipus.config.v1", CFG);
+      console.log("[U校园] 已预置接口地址与模型，只需在面板填 API Key");
+    }
+  } catch (e) {}
+
   window.GM_getValue = function (k, d) { return store.get(k, d); };
   window.GM_setValue = function (k, v) { store.set(k, v); };
   window.GM_deleteValue = function (k) { store.del(k); };
