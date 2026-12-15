@@ -1,12 +1,13 @@
-// 满分助手 · 本机部署启动器 (Node / playwright-core)
-// 用本机真实 Chrome + 持久化 profile 打开网课站点，自动注入「满分助手 2.2.4」。
+// 本机部署启动器 (Node / playwright-core)
+// 用本机真实 Chrome + 持久化 profile 打开网课站点，按站点自动注入对应 userscript。
 //
 // 用法:
-//   node launcher.mjs                    // 打开学习通登录页
-//   node launcher.mjs --url <URL>        // 指定页面
-//   node launcher.mjs --profile D:\x     // 指定 profile 目录（保存登录状态）
-//   node launcher.mjs --no-inject        // 只开浏览器
-//   node launcher.mjs --headless         // 无头（调试/自检）
+//   node launcher.mjs                          // 默认学习通（满分助手）
+//   node launcher.mjs --site unipus            // U校园（UnipusAI-Helper）
+//   node launcher.mjs --url <URL>              // 指定页面
+//   node launcher.mjs --profile D:\x           // 指定 profile 目录
+//   node launcher.mjs --no-inject              // 只开浏览器
+//   node launcher.mjs --headless               // 无头（调试/自检）
 
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
@@ -15,29 +16,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const BOOTSTRAP = path.join(ROOT, 'vendor', 'bootstrap.js');
-const PIDFILE = path.join(ROOT, '.launcher.pid');
 
-// 单实例：避免双击两次开出两个浏览器抢同一个 profile
-if (fs.existsSync(PIDFILE)) {
-  const old = Number(String(fs.readFileSync(PIDFILE, 'utf8')).trim());
-  if (old) {
-    try {
-      process.kill(old, 0);
-      console.log('已经有一个满分助手浏览器在运行了（pid ' + old + '）。');
-      console.log('请直接用那个窗口；要重开就先把它关掉。');
-      process.exit(0);
-    } catch {
-      /* 旧进程已退出，清理残留 */
-      try { fs.rmSync(PIDFILE, { force: true }); } catch {}
-    }
-  }
-}
-fs.writeFileSync(PIDFILE, String(process.pid));
-const cleanup = () => { try { fs.rmSync(PIDFILE, { force: true }); } catch {} };
-process.on('exit', cleanup);
-process.on('SIGINT', () => { cleanup(); process.exit(0); });
-process.on('SIGTERM', () => { cleanup(); process.exit(0); });
+// 站点 → 注入包 / profile / 默认入口
+const SITES = {
+  chaoxing: {
+    label: '满分助手 2.2.4（学习通 / 超星）',
+    url: 'https://i.chaoxing.com/base',
+    bundle: path.join(ROOT, 'vendor', 'bootstrap.js'),
+    profile: 'browser-profile',
+    pidfile: '.launcher.pid',
+  },
+  unipus: {
+    label: 'UnipusAI-Helper 0.2.0（U校园）',
+    url: 'https://uai.unipus.cn/',
+    bundle: path.join(ROOT, 'vendor-unipus', 'bootstrap-unipus.js'),
+    profile: 'browser-profile-unipus',
+    pidfile: '.launcher-unipus.pid',
+  },
+};
 
 const argv = process.argv.slice(2);
 const opt = (name, def = null) => {
@@ -47,10 +43,35 @@ const opt = (name, def = null) => {
   return v && !v.startsWith('--') ? v : true;
 };
 
-const URL_TARGET = opt('url', 'https://i.chaoxing.com/base');
-const PROFILE = opt('profile', path.join(ROOT, 'browser-profile'));
+const SITE_KEY = String(opt('site', 'chaoxing')).toLowerCase();
+const site = SITES[SITE_KEY] || SITES.chaoxing;
+const BOOTSTRAP = site.bundle;
+const PIDFILE = path.join(ROOT, site.pidfile);
+
+const URL_TARGET = opt('url', site.url);
+const PROFILE = opt('profile', path.join(ROOT, site.profile));
 const NO_INJECT = Boolean(opt('no-inject', false));
 const HEADLESS = Boolean(opt('headless', false));
+
+// 单实例：同一站点重复双击时提示，别抢同一个 profile
+if (fs.existsSync(PIDFILE)) {
+  const old = Number(String(fs.readFileSync(PIDFILE, 'utf8')).trim());
+  if (old) {
+    try {
+      process.kill(old, 0);
+      console.log('已经有一个「' + site.label + '」浏览器在运行了（pid ' + old + '）。');
+      console.log('请直接用那个窗口；要重开就先把它关掉。');
+      process.exit(0);
+    } catch {
+      try { fs.rmSync(PIDFILE, { force: true }); } catch {}
+    }
+  }
+}
+fs.writeFileSync(PIDFILE, String(process.pid));
+const cleanup = () => { try { fs.rmSync(PIDFILE, { force: true }); } catch {} };
+process.on('exit', cleanup);
+process.on('SIGINT', () => { cleanup(); process.exit(0); });
+process.on('SIGTERM', () => { cleanup(); process.exit(0); });
 
 const CANDIDATES = [
   path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'Application', 'chrome.exe'),
@@ -74,7 +95,7 @@ function findBrowser() {
 }
 
 if (!NO_INJECT && !fs.existsSync(BOOTSTRAP)) {
-  console.error('缺少 vendor/bootstrap.js，先执行: python build_bootstrap.py');
+  console.error('缺少注入包: ' + BOOTSTRAP + '\n先执行: python build_bootstrap.py 或 python build_unipus.py');
   process.exit(1);
 }
 fs.mkdirSync(PROFILE, { recursive: true });
@@ -114,9 +135,10 @@ try {
 
 console.log('='.repeat(70));
 console.log('浏览器已启动  profile:', PROFILE);
-console.log('注入状态    :', NO_INJECT ? '已关闭' : '已启用（满分助手 2.2.4 + DeepSeek AI 答题）');
+console.log('站点        :', site.label);
+console.log('注入状态    :', NO_INJECT ? '已关闭' : '已启用（' + path.basename(BOOTSTRAP) + '）');
 console.log('浏览器      :', exe || 'chromium');
-console.log('下一步      : 在这个窗口登录 -> 进入课程章节页 -> 右下角悬浮按钮点开配置后启动');
+console.log('下一步      : 登录后进入课程页；' + (SITE_KEY === 'unipus' ? '右下角/侧边会出现 U校园助手面板' : '右下角悬浮按钮点开配置后启动'));
 console.log('关闭浏览器窗口即退出；终端保持打开可看到脚本日志。');
 console.log('='.repeat(70));
 

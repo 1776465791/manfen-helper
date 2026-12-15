@@ -1,6 +1,6 @@
-# 满分助手 · 网课自动刷课 + AI 自动答题（学习通 / 超星）
+# 满分助手 · 网课自动刷课 + AI 自动答题（学习通 / U校园）
 
-> 本机部署版：不用装 Tampermonkey，双击一个 bat 就打开 Chrome 并注入脚本。
+> 本机部署版：不用装 Tampermonkey，双击一个 bat 就打开 Chrome 并注入脚本。**已支持两个平台：超星学习通 与 U校园（unipus.cn）**。
 > 视频 / 音频 / 文档自动挂机，作业与测验按真实页面结构自动作答（含 **UEditor 填空题** 与 **新版 2026 作业页**），答案由大模型生成，**永不自动提交**。
 
 <p align="left">
@@ -56,6 +56,22 @@
 
 > 所有 Release：<https://github.com/1776465791/manfen-helper/releases>
 
+## 支持的平台
+
+| 平台 | 启动方式 | 注入的脚本 | profile |
+| --- | --- | --- | --- |
+| 超星 / 学习通 | 双击 **`一键启动.bat`** | 满分助手 2.2.4 + 新版作业页适配器 | `browser-profile/` |
+| U校园（unipus.cn） | 双击 **`一键启动-U校园.bat`** | UnipusAI-Helper 0.2.0（油猴脚本版） | `browser-profile-unipus/` |
+
+两个平台的登录态、配置各存各的 profile，互不影响；同一平台重复双击会提示"已在运行"。
+
+命令行等价写法：
+
+```powershell
+node launcher.mjs                 # 学习通
+node launcher.mjs --site unipus   # U校园
+```
+
 ## 三分钟上手
 
 ```text
@@ -110,6 +126,65 @@ node launcher.mjs --headless                        # 无头（自检）
 配置会写进 `.chaoxing.com` 的 cookie（`mfsz_cfg`），`i.chaoxing.com` / `mooc1.chaoxing.com` / `mooc2-ans.chaoxing.com` 三个子域共用一份，不会出现「在章节页配了、进测验 iframe 却读不到」。
 
 ---
+
+## U校园（unipus.cn）
+
+### 启动
+
+双击 **`一键启动-U校园.bat`**（首次运行会自动建桌面快捷方式「U校园助手」），或：
+
+```powershell
+node launcher.mjs --site unipus
+```
+
+浏览器会打开 `https://uai.unipus.cn/`，注入包是 `vendor-unipus/bootstrap-unipus.js`（由 `build_unipus.py` 把上游 `u-campus/unipus-ai-helper.user.js` 打成可注入 bundle，体积约 0.64MB）。
+
+### 登录与使用
+
+1. 在弹出的 Chrome 里登录 U校园（学校统一认证 / 手机号，登录一次记在 `browser-profile-unipus/`）；
+2. 进入课程 → 单元 → 视听说/读写任务；
+3. 页面上会出现 **U校园 AI 工作台**（侧边或右下），用它开始自动播放与答题；
+4. 同样**不会自动提交**考试类测评。
+
+### 工作台菜单
+
+油猴的「菜单命令」在这个部署里映射成了 `window.__unipusMenu`，实测注册了 6 项：
+
+```
+显示 / 隐藏 U校园 AI 工作台
+折叠 / 展开 U校园 AI 工作台
+重置工作台位置
+快速处理当前页
+清除官方答案缓存
+导出当前页面结构快照
+```
+
+调用方式：F12 控制台 `__unipusMenu['快速处理当前页']()`，或直接点面板按钮。
+
+### 配置 AI（与学习通共用一套服务商）
+
+上游脚本支持多家 OpenAI 兼容服务（`@connect` 里能看到）：DeepSeek、OpenAI、OpenRouter、Gemini、**阿里云 DashScope**、火山方舟、SiliconFlow、Groq。在工作台设置里填：
+
+| 字段 | 阿里云示例 |
+| --- | --- |
+| 接口地址 | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| 模型 | `deepseek-v4.1-flash` 或 `qwen-plus` |
+| API Key | 你自己的百炼 Key |
+
+### 注入验证
+
+headless 实测（`uai.unipus.cn` + `ucloud.unipus.cn`）：
+
+```
+gmGet/gmXhr/gmMenu = function
+menuItems = ["显示 / 隐藏 U校园 AI 工作台", … 共 6 项]
+window 上出现 __unipusBootstrapped / __unipusHelperInitialized
+无 pageerror
+```
+
+### 上游与许可
+
+U校园 脚本来自 [YSJohnson/UnipusAI-Helper](https://github.com/YSJohnson/UnipusAI-Helper)（★777，AGPL-3.0），本项目只做本机注入封装（`build_unipus.py` + GM shim），未修改其业务逻辑。
 
 ## 题库策略（不花钱怎么办）
 
@@ -239,13 +314,18 @@ node smoke.mjs
 
 ```
 manfen-helper/
-├─ 一键启动.bat              # 双击这个（首次运行自动建桌面快捷方式）
+├─ 一键启动.bat              # 双击这个（学习通，首次运行自动建桌面快捷方式）
+├─ 一键启动-U校园.bat         # 双击这个（U校园 / unipus.cn）
+├─ create-shortcut-unipus.vbs
 ├─ create-shortcut.vbs       # 建桌面快捷方式（中文名，纯 ASCII 脚本）
 ├─ 使用说明.txt              # 纯文本版手册
 ├─ start.bat                 # 老入口（等价）
 ├─ launcher.mjs              # 启动器：Chrome + 持久化 profile + 注入
 ├─ launcher.py               # Python 版启动器（备用）
-├─ build_bootstrap.py        # 把 userscript + 本地依赖打成注入包
+├─ build_bootstrap.py        # 学习通：userscript + 本地依赖 → 注入包
+├─ build_unipus.py           # U校园：油猴脚本 → 注入包
+├─ vendor-unipus/bootstrap-unipus.js   # U校园注入包（0.64MB）
+├─ u-campus/unipus-ai-helper.user.js   # U校园上游脚本源
 ├─ ai-seed.json              # AI 配置模板（Key 需自己填）
 ├─ vendor/
 │  ├─ bootstrap.js           # 注入包（脚本 + 依赖 + 新版作业页适配器）

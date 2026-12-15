@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""把 UnipusAI-Helper 油猴脚本打成 Playwright 可注入的 bundle（U校园专用）。
+
+与 build_bootstrap.py 的区别：
+- U校园脚本自带全部依赖（无 @require），不需要拼 Vue/Pinia/ElementPlus
+- 多一个 GM_registerMenuCommand（菜单命令 → 这里映射成控制台提示）
+- 输出到 vendor-unipus/bootstrap-unipus.js
+"""
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent
+USERSCRIPT = ROOT.parent / "u-campus" / "unipus-ai-helper.user.js"
+OUT_DIR = ROOT / "vendor-unipus"
+OUT = OUT_DIR / "bootstrap-unipus.js"
+
+GM_SHIM = r"""
+/* ===== GM_* shim for UnipusAI-Helper ===== */
+(function () {
+  if (window.__GM_SHIM_READY__) return;
+  window.__GM_SHIM_READY__ = true;
+  var NS = "unipus:";
+  var CFG_COOKIE = "unipus_cfg";
+
+  function cookieDomain() {
+    var h = location.hostname;
+    if (!h || /^[\d.]+$/.test(h) || h === "localhost") return "";
+    var parts = h.split(".");
+    if (parts.length < 2) return "";
+    return "; domain=." + parts.slice(-2).join(".");
+  }
+
+  /* 存储：localStorage 为主；cfg / settings 这类跨子域要用的键额外同步 cookie */
+  var SYNC_KEYS = { "unipus-ai-helper:settings": 1, "settings": 1, "config": 1 };
+  function readCookie(key) {
+    try {
+      var m = document.cookie.match(new RegExp("(?:^|; )" + CFG_COOKIE + "_" + encodeURIComponent(key) + "=([^;]*)"));
+      if (!m) return null;
+      return JSON.parse(decodeURIComponent(m[1]));
+    } catch (e) { return null; }
+  }
+  function writeCookie(key, val) {
+    try {
+      var name = CFG_COOKIE + "_" + encodeURIComponent(key);
+      document.cookie = name + "=; path=/; max-age=0";
+      document.cookie = name + "=" + encodeURIComponent(JSON.stringify(val)) +
+        "; path=/; max-age=31536000" + cookieDomain() + "; SameSite=Lax";
+    } catch (e) {}
+  }
+
+  var store = {
+    get: function (k, d) {
+      if (SYNC_KEYS[k]) {
+        var c = readCookie(k);
+        if (c !== null) return c;
+      }
+      try {
+        var v = localStorage.getItem(NS + k);
+        if (v === null) return d;
+        var parsed = JSON.parse(v);
+        if (SYNC_KEYS[k]) writeCookie(k, parsed);
+        return parsed;
+      } catch (e) { return d; }
+    },
+    set: function (k, v) {
+      try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch (e) {}
+      if (SYNC_KEYS[k]) writeCookie(k, v);
+    },
+    del: function (k) {
+      try { localStorage.removeItem(NS + k); } catch (e) {}
+      if (SYNC_KEYS[k]) writeCookie(k, null);
+    },
+    list: function () {
+      var out = [];
+      try {
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf(NS) === 0) out.push(k.slice(NS.length));
+        }
+      } catch (e) {}
+      return out;
+    }
+  };
+
+  window.unsafeWindow = window;
+  window.GM_info = {
+    script: { name: "UnipusAI-Helper", version: "0.2.0", namespace: "https://github.com/YSJohnson/UnipusAI-Helper" },
+    scriptHandler: "GM-shim", version: "0.2.0"
+  };
+  window.GM_getValue = function (k, d) { return store.get(k, d); };
+  window.GM_setValue = function (k, v) { store.set(k, v); };
+  window.GM_deleteValue = function (k) { store.del(k); };
+  window.GM_listValues = function () { return store.list(); };
+
+  var styles = [];
+  window.GM_addStyle = function (css) {
+    styles.push(css);
+    function mount() {
+      var s = document.createElement("style");
+      s.textContent = css;
+      (document.head || document.documentElement).appendChild(s);
+    }
+    if (document.head || document.documentElement) mount();
+    else document.addEventListener("DOMContentLoaded", mount, { once: true });
+    return true;
+  };
+  window.GM_getResourceText = function () { return ""; };
+  window.GM_getResourceURL = function () { return "data:text/plain;base64,"; };
+
+  /* 油猴的菜单命令：没有浏览器菜单，映射成控制台调用 + 首次摘要 */
+  var menuCmds = [];
+  var menuSeq = 0;
+  window.GM_registerMenuCommand = function (caption, fn) {
+    var id = "menucmd-" + (++menuSeq);
+    menuCmds.push({ id: id, caption: caption, fn: fn });
+    try {
+      window.__unipusMenu = window.__unipusMenu || {};
+      window.__unipusMenu[caption] = fn;
+      if (menuCmds.length === 1) {
+        console.log("[U校园] 可用菜单命令已挂到 window.__unipusMenu，例如 __unipusMenu['" + caption + "]()");
+      }
+    } catch (e) {}
+    return id;
+  };
+  window.GM_unregisterMenuCommand = function (id) {
+    menuCmds = menuCmds.filter(function (m) { return m.id !== id; });
+  };
+
+  /* 跨域：profile 启动时带 --disable-web-security，fetch 可直连各模型服务商 */
+  window.GM_xmlhttpRequest = function (d) {
+    d = d || {};
+    var ctrl = new AbortController();
+    var timer = d.timeout ? setTimeout(function () { ctrl.abort(); }, d.timeout) : null;
+    var headers = d.headers || {};
+    var init = { method: (d.method || "GET").toUpperCase(), headers: headers, signal: ctrl.signal };
+    if (d.data !== undefined && init.method !== "GET") init.body = d.data;
+    fetch(d.url, init)
+      .then(function (r) {
+        return r.text().then(function (txt) {
+          if (timer) clearTimeout(timer);
+          var resp = {
+            status: r.status, statusText: r.statusText, readyState: 4, finalUrl: r.url,
+            responseHeaders: Array.from(r.headers.entries()).map(function (e) { return e[0] + ": " + e[1]; }).join("\r\n")
+          };
+          if ((d.responseType || "text") === "json") {
+            try { resp.response = JSON.parse(txt); } catch (e) { resp.response = txt; }
+          } else { resp.response = txt; resp.responseText = txt; }
+          if (d.onload) d.onload(resp);
+        });
+      })
+      .catch(function (e) {
+        if (timer) clearTimeout(timer);
+        if (d.onerror) d.onerror({ error: String(e), status: 0, readyState: 4 });
+        else if (d.ontimeout) d.ontimeout(e);
+      });
+    return { abort: function () { ctrl.abort(); } };
+  };
+})();
+"""
+
+
+def main():
+    if not USERSCRIPT.exists():
+        sys.exit("缺少 userscript: %s\n先从 release 下载 unipus-ai-helper.user.js" % USERSCRIPT)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    us = USERSCRIPT.read_text(encoding="utf-8")
+    # 去掉 ==UserScript== 元数据块（浏览器里当注释无害，但省 2KB 且避免误解）
+    parts = [GM_SHIM, "\n/* ===== UnipusAI-Helper userscript ===== */\n", us]
+    out = "".join(parts)
+    OUT.write_text(out, encoding="utf-8")
+    print("wrote %s (%.2f MB, %d lines)" % (OUT, len(out.encode("utf-8")) / 1048576, out.count("\n") + 1))
+
+
+if __name__ == "__main__":
+    main()
