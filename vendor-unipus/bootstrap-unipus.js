@@ -3034,10 +3034,22 @@ ${m.text}`}}}async _askV2Questions(e,t,n,r){if(!this._aiEnabled())return null;le
   console.log(TAG + " 已就绪：__unipusAutoFlow() 或面板菜单「连做：扫描全部并批量处理」");
 })();
 /* ------------------------------------------------------------
- * 内容页自驱：ucontent 是新标签页，和 uai 没有父子关系，
- * 上游的 postMessage(parent) 批量通道在这里断掉 —— 表现就是
- * "批量勾选后跳到题目页就不管用了"。
- * 这里让内容页自己检测题目变化并主动点「处理当前页」，不依赖父窗口。
+ * 内容页自驱 v2（可跳过）
+ *
+ * ucontent 是新标签页，和 uai 没有父子关系，上游的 postMessage(parent)
+ * 批量通道在这里断掉 —— 表现就是「批量勾选后跳到题目页就不管用了」。
+ * 所以内容页自己驱动：检测新任务 -> 点「处理当前页」-> 完成页点「继续学习」。
+ *
+ * v2 补掉的两个死等点（2026-12-15 实测）：
+ *  1) 写作/翻译题走 Iwrite 评测，点「提交」会弹「本单元仅记录第一次作答的得分，
+ *     确定提交吗？」，没人点「确定」-> 一直 评测中 -> 永不前进。
+ *     现每轮先扫这个 ant-modal，自动点「确定」。
+ *  2) 前端轮询 grade/content 拿到 GradeStatus:0 就不再变化（服务端评测不返回），
+ *     spinner 永远转。旧逻辑 `if (isEvaluating()) return;` 直接死等。
+ *     现给硬超时（默认 90s），超时后点左侧目录的下一个节点，直接跳过本题。
+ *
+ * 可调：__unipusSetStuckMs(60000)  或 localStorage['unipus:autoflow.v2']
+ * 手动：__unipusSkipTask() 立即跳过当前题
  * ------------------------------------------------------------ */
 (function () {
   if (!/ucontent\.unipus\.cn$/i.test(location.hostname)) return;
@@ -3045,125 +3057,268 @@ ${m.text}`}}}async _askV2Questions(e,t,n,r){if(!this._aiEnabled())return null;le
   window.__unipusContentDriver = true;
 
   var TAG2 = "[U校园·内容页自驱]";
-  var lastRun = 0;
+
+  /* ---------- 可调参数 ---------- */
+  var DEF = {
+    stuckMs: 15000,      // 评测中超过这么久 -> 重新点提交；再不行就跳过本题
+    submitRetries: 2,    // 卡住时最多补点几次「提交」
+    minGapMs: 9000,      // 两次「处理当前页」的最小间隔
+    maxAttempts: 2,      // 同一任务最多处理几次
+    navWaitMs: 6000,     // 点目录跳转后等页面切换的时间
+    evalSubmitAfterMs: 20000 // 评测中多久后补点提交
+  };
+  var C = (function () {
+    var d = {}, k;
+    for (k in DEF) d[k] = DEF[k];
+    try {
+      var raw = localStorage.getItem("unipus:autoflow.v2");
+      if (raw) {
+        var o = JSON.parse(raw) || {};
+        for (k in o) if (o[k] != null && o[k] !== "") d[k] = Number(o[k]) || d[k];
+      }
+    } catch (e) {}
+    return d;
+  })();
+  window.__unipusAutoFlowCfg = C;
+  window.__unipusSetStuckMs = function (ms) {
+    C.stuckMs = Math.max(15000, Number(ms) || DEF.stuckMs);
+    try { localStorage.setItem("unipus:autoflow.v2", JSON.stringify(C)); } catch (e) {}
+    log2("评测卡死阈值 = " + Math.round(C.stuckMs / 1000) + "s");
+    return C.stuckMs;
+  };
 
   function log2(m) { console.log(TAG2 + " " + m); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function vis(e) { return !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length)); }
+  function txt(e) { return String((e && e.innerText) || "").replace(/\s+/g, " ").trim(); }
   function shadow2() {
     var h = document.getElementById("unipus-ai-helper-host");
     return h && h.shadowRoot ? h.shadowRoot : null;
   }
-  function processBtn() {
+
+  /* ---------- 状态 ---------- */
+  var handledTask = "";     // 已处理过的任务标识（面包屑），同一任务只处理一次
+  var attempts = {};        // taskKey -> 处理次数
+  var lastRun = 0, lastNext = 0, lastSkip = 0, lastSubmit = 0, lastModal = 0, navAt = 0;
+  var evalSince = 0, retries = 0;
+  var skipped = {};         // taskKey -> 跳过原因（同一任务只跳一次，避免反复刷）
+
+  /* ---------- 面板按钮 ---------- */
+  function panelBtn(re) {
     var s = shadow2();
     if (!s) return null;
     return Array.prototype.find.call(s.querySelectorAll("button"), function (b) {
-      return /处理当前页/.test(String((b.innerText || "").trim()));
+      return re.test(txt(b));
     }) || null;
+  }
+  function processBtn() { return panelBtn(/处理当前页/); }
+
+  /* ---------- 页面上的按钮 ---------- */
+  function pageSubmitBtn() {
+    var list = document.querySelectorAll("a.btn, button, a[class*='btn']");
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!vis(e)) continue;
+      if (/提\s*交|交\s*卷/.test(txt(e))) return e;
+    }
+    return null;
+  }
+  function nextBtn() {
+    var list = document.querySelectorAll("a.btn, a[class*='btn'], button, [role='button']");
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!vis(e)) continue;
+      if (/^(继续学习|下一题|下一个|下一节)$/.test(txt(e))) return e;
+    }
+    return null;
+  }
+
+  /* ---------- 提交确认弹窗：真正卡死一切的那一步 ---------- */
+  function confirmModal() {
+    var now = Date.now();
+    if (now - lastModal < 3000) return false;
+    var modals = document.querySelectorAll(".ant-modal, .ant-modal-confirm, [role='dialog']");
+    for (var i = 0; i < modals.length; i++) {
+      var m = modals[i];
+      if (!vis(m)) continue;
+      var body = txt(m);
+      if (!/确定提交|仅记录第一次|提交吗|确认提交/.test(body)) continue;
+      var btns = m.querySelectorAll("button, .ant-btn, a");
+      for (var j = 0; j < btns.length; j++) {
+        if (!vis(btns[j])) continue;
+        if (/^确\s*定$|^确\s*认$|^好$/.test(txt(btns[j]))) {
+          lastModal = now;
+          btns[j].click();
+          log2("已点「确定」确认提交弹窗");
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /* ---------- 状态判断 ---------- */
+  function isEvaluating() {
+    var spins = document.querySelectorAll(".ant-spin-spinning, [class*='ant-spin']");
+    for (var i = 0; i < spins.length; i++) {
+      if (!vis(spins[i])) continue;
+      if (/评测中|提交中|保存中/.test(txt(spins[i]))) return true;
+    }
+    return false;
+  }
+  function isFinishedPage() {
+    var t = document.body ? String(document.body.innerText || "") : "";
+    return /答题小结|提交时间|提交平均分|答题情况/.test(t);
   }
   function hasEmptyInput() {
     var ins = document.querySelectorAll('.fill-blank-reply input, .question-inputbox-input, textarea');
     var empty = 0;
     for (var i = 0; i < ins.length; i++) {
-      if (!(ins[i].offsetWidth || ins[i].offsetHeight)) continue;
+      if (!vis(ins[i])) continue;
       if (!String(ins[i].value || "").trim()) empty++;
     }
     return empty;
   }
 
-  // 答题小结页有 <a class="btn">继续学习</a> —— 这是任务间跳转入口
-  var lastNext = 0;
-  var handledTask = "";   // 已处理过的任务标识（面包屑），同一任务只处理一次
-  var MIN_GAP = 9000;
-
-  function nextBtn() {
-    var list = document.querySelectorAll('a.btn, a[class*="btn"], button, [role="button"]');
-    for (var i = 0; i < list.length; i++) {
-      var e = list[i];
-      if (!(e.offsetWidth || e.offsetHeight)) continue;
-      var txt = String((e.innerText || "").trim());
-      if (/^(继续学习|下一题|下一个|下一节)$/.test(txt)) return e;
+  /* ---------- 任务标识 / 目录跳转 ---------- */
+  function crumbLast() {
+    var crumb = document.querySelector('.ant-breadcrumb, [class*="breadcrumb"], [class*="Breadcrumb"]');
+    if (!crumb) return "";
+    var links = crumb.querySelectorAll("a, .ant-breadcrumb-link, span");
+    var last = "";
+    for (var i = 0; i < links.length; i++) {
+      var t = txt(links[i]);
+      if (t && !/^[>\/·]+$/.test(t)) last = t;
     }
-    return null;
+    return last.replace(/\s+/g, "");
   }
-
-  // 任务标识：用面包屑（新视野… > Unit > 板块），不含动态内容（评论/时间），
-  // 这样同一任务内页面变化不会被误判成新任务 —— 这是"死循环发评论"的根因
   function taskKey() {
     var crumb = document.querySelector('.ant-breadcrumb, [class*="breadcrumb"], [class*="Breadcrumb"]');
-    var t = crumb ? (crumb.innerText || "") : (document.title || "");
+    var t = crumb ? txt(crumb) : (document.title || "");
     t = String(t).replace(/\s+/g, "");
     if (!t) {
-      var h = document.querySelector('h1,h2,[class*="title"],[class*="Title"]');
+      var h = document.querySelector("h1,h2,[class*='title'],[class*='Title']");
       t = String((h && h.innerText) || "").replace(/\s+/g, "").slice(0, 80);
     }
     return t;
   }
-
-  function isFinishedPage() {
-    var txt = document.body ? String(document.body.innerText || "") : "";
-    return /答题小结|提交时间|提交平均分|答题情况/.test(txt);
+  function nodeName(n) {
+    var e = n.querySelector(".pc-menu-node-name") || n;
+    return txt(e).replace(/\s+/g, "");
   }
 
-  var attempts = {};        // taskKey -> 处理次数（防止死循环，同时允许卡住后重试一次）
-  var MAX_ATTEMPTS = 2;
-  var evalStart = 0;        // "评测中" 起始时间
-  var submitRetried = 0;    // 评测超时后补点提交的次数
+  // 点左侧目录的下一个节点 —— 这是唯一可靠的「跳过本题」通道
+  function skipToNextNode(reason) {
+    var shown = document.querySelector(".pc-slier-menu-container.show");
+    var scope = shown || document;
+    var shownNodes = Array.prototype.slice.call(scope.querySelectorAll(".pc-slider-menu-micro"));
+    if (!shownNodes.length) { log2("没找到左侧目录，无法跳过（" + reason + "）"); return false; }
 
-  function isEvaluating() {
-    var spins = document.querySelectorAll(".ant-spin-spinning, [class*='ant-spin']");
-    for (var i = 0; i < spins.length; i++) {
-      if (!(spins[i].offsetWidth || spins[i].offsetHeight)) continue;
-      if (/评测中|提交中|保存中/.test(String(spins[i].innerText || ""))) return true;
+    var want = crumbLast();
+    var cur = null;
+    for (var i = 0; i < shownNodes.length; i++) {
+      if (nodeName(shownNodes[i]) === want) { cur = shownNodes[i]; break; }
     }
-    return false;
-  }
 
-  function pageSubmitBtn() {
-    var list = document.querySelectorAll('a.btn, button, a[class*="btn"]');
-    for (var i = 0; i < list.length; i++) {
-      var e = list[i];
-      if (!(e.offsetWidth || e.offsetHeight)) continue;
-      if (/提\s*交|交\s*卷/.test(String((e.innerText || "").trim()))) return e;
+    var all = Array.prototype.slice.call(document.querySelectorAll(".pc-slider-menu-micro"));
+    var idx = cur ? all.indexOf(cur) : -1;
+    var next = idx >= 0 ? all[idx + 1] : null;
+
+    // 本单元最后一个 -> 下一个单元的第一个
+    if (!next && shown) {
+      var containers = Array.prototype.slice.call(document.querySelectorAll(".pc-slier-menu-container"));
+      var nc = containers[containers.indexOf(shown) + 1];
+      next = nc ? nc.querySelector(".pc-slider-menu-micro") : null;
     }
-    return null;
-  }
+    if (!next) { log2("已经是最后一个任务，无法继续跳（" + reason + "）"); return false; }
 
+    var target = next.querySelector(".pc-menu-node-name") || next;
+    var before = crumbLast();
+    target.click();
+    navAt = Date.now();
+    handledTask = "";
+    log2("跳过「" + (want || "当前题") + "」（" + reason + "）-> 下一个：" + nodeName(next));
+
+    // 4.5s 后校验是否真的切走了；没切走就补一枪 pointer 事件
+    setTimeout(function () {
+      if (crumbLast() === before) {
+        try {
+          ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function (ev) {
+            target.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, view: window }));
+          });
+          log2("目录点击没生效，已补发鼠标事件重试：" + nodeName(next));
+        } catch (e) { log2("补发点击失败：" + String(e)); }
+      }
+    }, 4500);
+    return true;
+  }
+  window.__unipusSkipTask = function () { return skipToNextNode("手动跳过"); };
+
+  /* ---------- 主循环 ---------- */
   function tick() {
     var now = Date.now();
+    if (now - navAt < C.navWaitMs) return;      // 刚点过目录，等它切页
 
-    // 0) 评测中：只等，超过 15 秒补点一次「提交」（首次点击可能被弹窗吞掉）
+    // 0) 提交确认弹窗：先点掉，否则一直「评测中」
+    if (confirmModal()) return;
+
+    // 1) 评测中
     if (isEvaluating()) {
-      if (!evalStart) evalStart = now;
-      if (now - evalStart > 15000 && submitRetried < 1) {
-        submitRetried++;
+      if (!evalSince) { evalSince = now; retries = 0; }
+
+      // 1a) 页面上还有空的作答框 -> 说明根本没填，别傻等
+      if (hasEmptyInput() > 0 && now - lastRun > C.minGapMs) {
+        var pb = processBtn();
+        if (pb) { pb.click(); lastRun = now; log2("评测中但仍有空作答框 -> 重新点「处理当前页」"); return; }
+      }
+
+      // 1b) 卡太久：补点「提交」（会弹出确认框，下一轮自动确定）
+      if (now - evalSince > C.evalSubmitAfterMs && retries < C.submitRetries && now - lastSubmit > 20000) {
         var sb = pageSubmitBtn();
-        if (sb) { sb.click(); log2("评测超过 15s，重新点「提交」一次"); }
-        else { log2("评测超过 15s，但页面上没有提交按钮，继续等"); }
+        if (sb) { sb.click(); lastSubmit = now; retries++; log2("评测超过 " + Math.round((now - evalSince) / 1000) + "s，补点「提交」（第 " + retries + " 次）"); return; }
+      }
+
+      // 1c) 还是不动 -> 硬超时，跳过本题
+      if (now - evalSince > C.stuckMs && now - lastSkip > 15000) {
+        var key0 = taskKey();
+        if (key0) skipped[key0] = "评测卡死";
+        lastSkip = now;
+        evalSince = 0; retries = 0;
+        if (!skipToNextNode("评测中超过 " + Math.round(C.stuckMs / 1000) + "s")) {
+          log2("跳不过去，先点「停止处理」收手，避免死循环");
+          var stop = panelBtn(/停止处理/);
+          if (stop) stop.click();
+        }
+        return;
       }
       return;
     }
-    evalStart = 0;
-    submitRetried = 0;
+    evalSince = 0; retries = 0;
 
-    // A) 小结页 / 已有「继续学习」→ 已完成，交给跳转，不去重做
+    // 2) 完成页 / 有「继续学习」-> 进下一题
     var nb = nextBtn();
     if (nb && now - lastNext > 15000) {
       lastNext = now;
+      navAt = now;
       nb.click();
-      log2("任务已完成 -> 点「" + (nb.innerText || "").trim() + "」进入下一个");
+      log2("任务已完成 -> 点「" + txt(nb) + "」进入下一个");
       handledTask = "";
       return;
     }
     if (isFinishedPage()) return;
 
-    // B) 同一任务只处理一次（不按页面内容签名判断，避免评论刷新触发死循环）
+    // 3) 正常答题页
     var key = taskKey();
     if (!key) return;
+    if (skipped[key]) return;                 // 已判定跳过的题：不再碰
     if (key === handledTask) return;
-    if (now - lastRun < MIN_GAP) return;
-    if ((attempts[key] || 0) >= MAX_ATTEMPTS) {
-      if ((attempts[key] || 0) === MAX_ATTEMPTS) {
-        attempts[key] = MAX_ATTEMPTS + 1;
-        log2("该任务已尝试 " + MAX_ATTEMPTS + " 次仍未完成，跳过（避免死循环）");
+    if (now - lastRun < C.minGapMs) return;
+
+    if ((attempts[key] || 0) >= C.maxAttempts) {
+      if (now - lastSkip > 15000) {
+        lastSkip = now;
+        skipped[key] = "多次处理未完成";
+        skipToNextNode("已处理 " + C.maxAttempts + " 次仍未完成");
       }
       return;
     }
@@ -3175,9 +3330,11 @@ ${m.text}`}}}async _askV2Questions(e,t,n,r){if(!this._aiEnabled())return null;le
       var btn = processBtn();
       if (!btn) { handledTask = ""; log2("面板未就绪，等下一轮"); return; }
       btn.click();
-      log2("新任务 -> 处理当前页（本任务只处理一次）");
+      log2("新任务 -> 处理当前页（第 " + attempts[key] + " 次）");
     }, 2500);
   }
-  setInterval(tick, 5000);
-  log2("已启动：内容页题目变化后会自动点「处理当前页」");
+
+  setInterval(tick, 4000);
+  log2("已启动 v2：处理当前页 / 自动确认提交弹窗 / 评测卡死 " +
+    Math.round(C.stuckMs / 1000) + "s 后跳过本题（__unipusSkipTask() 可手动跳过）");
 })();
