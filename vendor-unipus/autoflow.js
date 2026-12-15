@@ -190,8 +190,46 @@
     return /答题小结|提交时间|提交平均分|答题情况/.test(txt);
   }
 
+  var attempts = {};        // taskKey -> 处理次数（防止死循环，同时允许卡住后重试一次）
+  var MAX_ATTEMPTS = 2;
+  var evalStart = 0;        // "评测中" 起始时间
+  var submitRetried = 0;    // 评测超时后补点提交的次数
+
+  function isEvaluating() {
+    var spins = document.querySelectorAll(".ant-spin-spinning, [class*='ant-spin']");
+    for (var i = 0; i < spins.length; i++) {
+      if (!(spins[i].offsetWidth || spins[i].offsetHeight)) continue;
+      if (/评测中|提交中|保存中/.test(String(spins[i].innerText || ""))) return true;
+    }
+    return false;
+  }
+
+  function pageSubmitBtn() {
+    var list = document.querySelectorAll('a.btn, button, a[class*="btn"]');
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!(e.offsetWidth || e.offsetHeight)) continue;
+      if (/提\s*交|交\s*卷/.test(String((e.innerText || "").trim()))) return e;
+    }
+    return null;
+  }
+
   function tick() {
     var now = Date.now();
+
+    // 0) 评测中：只等，超过 90 秒补点一次「提交」（首次点击可能被弹窗吞掉）
+    if (isEvaluating()) {
+      if (!evalStart) evalStart = now;
+      if (now - evalStart > 90000 && submitRetried < 1) {
+        submitRetried++;
+        var sb = pageSubmitBtn();
+        if (sb) { sb.click(); log2("评测超过 90s，重新点「提交」一次"); }
+        else { log2("评测超过 90s，但页面上没有提交按钮，继续等"); }
+      }
+      return;
+    }
+    evalStart = 0;
+    submitRetried = 0;
 
     // A) 小结页 / 已有「继续学习」→ 已完成，交给跳转，不去重做
     var nb = nextBtn();
@@ -209,9 +247,17 @@
     if (!key) return;
     if (key === handledTask) return;
     if (now - lastRun < MIN_GAP) return;
+    if ((attempts[key] || 0) >= MAX_ATTEMPTS) {
+      if ((attempts[key] || 0) === MAX_ATTEMPTS) {
+        attempts[key] = MAX_ATTEMPTS + 1;
+        log2("该任务已尝试 " + MAX_ATTEMPTS + " 次仍未完成，跳过（避免死循环）");
+      }
+      return;
+    }
 
     lastRun = now;
     handledTask = key;
+    attempts[key] = (attempts[key] || 0) + 1;
     setTimeout(function () {
       var btn = processBtn();
       if (!btn) { handledTask = ""; log2("面板未就绪，等下一轮"); return; }
