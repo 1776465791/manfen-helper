@@ -310,6 +310,13 @@ def main():
         parts.append("\n/* ===== fill-blank adapter ===== */\n" + blank_src)
     else:
         print("WARN: 缺少 vendor-unipus/adapter-blank.js")
+
+    # 自动连做：把「扫描全部 → 一键全选 → 批量处理勾选」包成一条命令
+    AUTO = pathlib.Path(__file__).resolve().parent / "vendor-unipus" / "autoflow.js"
+    if AUTO.exists():
+        parts.append("\n/* ===== auto flow ===== */\n" + AUTO.read_text(encoding="utf-8"))
+    else:
+        print("WARN: 缺少 vendor-unipus/autoflow.js")
     out = "".join(parts)
     OUT.write_text(out, encoding="utf-8")
     print("wrote %s (%.2f MB, %d lines)" % (OUT, len(out.encode("utf-8")) / 1048576, out.count("\n") + 1))

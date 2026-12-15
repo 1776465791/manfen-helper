@@ -227,6 +227,28 @@ window 上出现 __unipusBootstrapped / __unipusHelperInitialized
 
 日志示例：`[U校园·填空适配] 第 1 组填入 10/10 空 -> 5 | 4 | 3 …`
 
+### 自动连做（批量处理，自动切下一题）
+
+上游工作台本身就带批量能力：**扫描全部 → 一键全选 → 批量处理勾选**，做完一题自动跳到下一个任务。只是要手动点三下。`vendor-unipus/autoflow.js` 把它包成一条命令：
+
+```js
+__unipusAutoFlow()      // 或面板菜单「连做：扫描全部并批量处理」
+```
+
+执行顺序（日志前缀 `[U校园·连做]`）：
+
+```
+第 1 步：扫描全部任务   → 扫描到 11 个任务
+第 2 步：一键全选       → 已勾选 11/11 个
+第 3 步：批量处理勾选    → 已启动，工作台按顺序处理，做完一题自动跳下一个
+```
+
+注意点：
+
+- 面板在 `#unipus-ai-helper-host` 的 **shadowRoot** 里，所有按钮都要从 shadowRoot 取（`host.shadowRoot.querySelectorAll('button')`）；
+- 批量会**连续作答并提交**，建议先扫一遍确认勾选范围，或用「扫描本单元」缩小范围；
+- 中途要停：面板「任务」页里的「停止处理」。
+
 ### 上游与许可
 
 U校园 脚本来自 [YSJohnson/UnipusAI-Helper](https://github.com/YSJohnson/UnipusAI-Helper)（★777，AGPL-3.0），本项目只做本机注入封装（`build_unipus.py` + GM shim），未修改其业务逻辑。
