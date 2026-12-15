@@ -202,6 +202,31 @@ window 上出现 __unipusBootstrapped / __unipusHelperInitialized
 
 实测同一道翻译题：修复前 `560` 字符且 `hasTag: true`，修复后 `553` 字符、`hasTag: false`，首尾都是干净英文。
 
+### 填空题适配器（`.fill-blank-reply`）
+
+上游脚本盯的是 `.question-inputbox` / `textarea` / `contenteditable`，但 U校园 5.0 的「填空/量表」题是另一套结构：
+
+```html
+<div class="question-common-abs-question-container">
+  <div class="question-wrap">…题干 + 表格…</div>
+  <div class="question-common-abs-reply">
+    <div class="question-common-abs-scoop comp-scoop-reply fill-blank-reply">
+      <span class="scoop-input-wrapper">
+        <div class="comp-abs-input input-user-answer"><input></div>
+```
+
+每个空是一个**裸 `<input>`（无 type）**，一题 10 个 —— 这就是"识别不了答案填哪里"的原因。
+
+`vendor-unipus/adapter-blank.js` 单独接管：
+
+- 选择器：`.fill-blank-reply input`（兜底 `.scoop-input-wrapper input` / `.comp-abs-input input`）；
+- 按 `.question-common-abs-question-container` 取整题文本（含 1=Strongly disagree…7=Strongly agree 的量表说明）；
+- 识别量表题（正则 `1 = Strongly/Not/Very`）→ 让 AI 输出 1–7 的分值；普通填空 → 输出 `答案1|答案2|…`；
+- 用原型原生 setter + `_valueTracker` + `input/change/blur` 写入（实测写入后 2.5 秒值仍在，React 接受）；
+- 进入页面 3 秒自动跑一次（只补空的，不覆盖已填）；也可手动：控制台 `__unipusFillBlank()` 或面板菜单「填空：填充当前页」。
+
+日志示例：`[U校园·填空适配] 第 1 组填入 10/10 空 -> 5 | 4 | 3 …`
+
 ### 上游与许可
 
 U校园 脚本来自 [YSJohnson/UnipusAI-Helper](https://github.com/YSJohnson/UnipusAI-Helper)（★777，AGPL-3.0），本项目只做本机注入封装（`build_unipus.py` + GM shim），未修改其业务逻辑。

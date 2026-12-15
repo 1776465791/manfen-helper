@@ -247,7 +247,69 @@ def main():
 })();
 """
 
-    parts = [GM_SHIM, "\n/* ===== UnipusAI-Helper userscript ===== */\n", us, FIXER]
+    # 诊断器：上游识别不到题目时，把页面上所有可见输入控件 + 题干预图打到控制台，
+    # 方便定位是哪一层的选择器没命中（面板菜单里会多一项「诊断：列出输入框」）。
+    DIAG = r"""
+/* ===== 诊断器：列出页面所有可见输入控件与题干容器 ===== */
+(function () {
+  if (window.__unipusDiag) return;
+  window.__unipusDiag = function () {
+    var pathOf = function (el, n) {
+      var o = [], c = el;
+      for (var k = 0; k < n && c; k++) {
+        o.unshift(c.tagName.toLowerCase() + (c.className ? "." + String(c.className).split(/\s+/).slice(0, 2).join(".") : "") + (c.id ? "#" + c.id : ""));
+        c = c.parentElement;
+      }
+      return o.join(" > ");
+    };
+    var rows = [];
+    var sel = 'textarea, input:not([type=hidden]), [contenteditable="true"], [contenteditable=""]';
+    document.querySelectorAll(sel).forEach(function (el, i) {
+      var box = el.getBoundingClientRect();
+      rows.push({
+        i: i,
+        tag: el.tagName,
+        type: el.getAttribute("type"),
+        cls: String(el.className || "").slice(0, 60),
+        id: el.id || "",
+        ce: el.getAttribute("contenteditable"),
+        vis: !!(el.offsetWidth || el.offsetHeight),
+        box: [Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)],
+        val: String(el.value != null ? el.value : el.innerText || "").slice(0, 40),
+        path: pathOf(el, 4),
+        nearText: String((el.closest("[class*=question],[class*=Question],li,tr,div") || {}).innerText || "").replace(/\s+/g, " ").slice(0, 90),
+      });
+    });
+    console.log("[U校园·诊断] 可见/全部输入控件 " + rows.length + " 个");
+    rows.forEach(function (r) {
+      console.log("[U校园·诊断] #" + r.i + " " + r.tag + (r.type ? "[" + r.type + "]" : "") +
+        (r.ce !== null ? "[ce=" + r.ce + "]" : "") + " vis=" + r.vis +
+        " cls=" + r.cls + " path=" + r.path + " | val=" + JSON.stringify(r.val) + " | near=" + JSON.stringify(r.nearText));
+    });
+    // 顺带报告题干容器候选
+    var qc = document.querySelectorAll('[class*="question"],[class*="Question"],[class*="TiMu"],[class*="item"]');
+    console.log("[U校园·诊断] 疑似题目容器 " + qc.length + " 个，前 6 个 class: " +
+      Array.prototype.slice.call(qc, 0, 6).map(function (e) { return String(e.className).slice(0, 40); }).join(" || "));
+    return rows;
+  };
+  try {
+    window.GM_registerMenuCommand && window.GM_registerMenuCommand("诊断：列出输入框", function () { window.__unipusDiag(); });
+  } catch (e) {}
+  console.log("[U校园·诊断] 已就绪：控制台 __unipusDiag() 或面板菜单「诊断：列出输入框」");
+})();
+"""
+
+    # 填空题适配器：上游不认 .fill-blank-reply 里的裸 input，这里单独接管
+    BLANK = (OUT_DIR / "adapter-blank.js")
+    if not BLANK.exists():
+        BLANK = pathlib.Path(__file__).resolve().parent / "vendor-unipus" / "adapter-blank.js"
+    blank_src = BLANK.read_text(encoding="utf-8") if BLANK.exists() else ""
+
+    parts = [GM_SHIM, "\n/* ===== UnipusAI-Helper userscript ===== */\n", us, FIXER, DIAG]
+    if blank_src:
+        parts.append("\n/* ===== fill-blank adapter ===== */\n" + blank_src)
+    else:
+        print("WARN: 缺少 vendor-unipus/adapter-blank.js")
     out = "".join(parts)
     OUT.write_text(out, encoding="utf-8")
     print("wrote %s (%.2f MB, %d lines)" % (OUT, len(out.encode("utf-8")) / 1048576, out.count("\n") + 1))
